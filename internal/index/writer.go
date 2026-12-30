@@ -10,6 +10,7 @@ import (
 	"runtime/debug"
 	"sort"
 	"time"
+	"unsafe"
 
 	"github.com/gopacket/gopacket/reassembly"
 	"github.com/spq/pkappa2/internal/index/streams"
@@ -741,10 +742,13 @@ func (w *Writer) AddIndex(r *Reader) (bool, error) {
 	})
 	sr := io.NewSectionReader(r.file, int64(r.header.Sections[sectionData].Begin), r.header.Sections[sectionData].size())
 	br := seekbufio.NewSeekableBufferReader(sr)
+	streams := bufio.NewReaderSize(r.sectionReader(sectionStreams), readBufferSize)
+	packets := seekbufio.NewSeekableBufferReader(r.sectionReader(sectionPackets))
 	minFirstPacketTimeNS := uint64(math.MaxUint64)
 	for sIdx, sCount := 0, r.StreamCount(); sIdx < sCount; sIdx++ {
-		s, err := r.streamByIndex(uint32(sIdx))
-		if err != nil {
+		s := stream{}
+		if err := readObject(streams, &s); err != nil {
+			undo()
 			return false, err
 		}
 		if _, ok := existingStreamIDs[s.StreamID]; ok {
@@ -754,18 +758,22 @@ func (w *Writer) AddIndex(r *Reader) (bool, error) {
 			undo()
 			return false, nil
 		}
-		newStream := *s
+		newStream := s
 		hgr := &hgRemapper[newStream.HostGroup]
 		newStream.HostGroup = hgr.hostGroupRemap
 		newStream.ClientHost = hgr.hostRemap[newStream.ClientHost]
 		newStream.ServerHost = hgr.hostRemap[newStream.ServerHost]
 		newStream.PacketInfoStart = uint32(len(w.packets))
-		for pIdx := uint64(s.PacketInfoStart); ; pIdx++ {
-			p, err := r.packetByIndex(pIdx)
-			if err != nil {
+		if _, err := packets.Seek(int64(s.PacketInfoStart)*int64(unsafe.Sizeof(packet{})), io.SeekStart); err != nil {
+			undo()
+			return false, err
+		}
+		for {
+			newPacket := packet{}
+			if err := readObject(packets, &newPacket); err != nil {
+				undo()
 				return false, err
 			}
-			newPacket := *p
 			newPacket.ImportID = importRemap[newPacket.ImportID]
 			w.packets = append(w.packets, newPacket)
 			if newPacket.Flags&flagsPacketHasNext == 0 {
@@ -801,8 +809,8 @@ func (w *Writer) AddIndex(r *Reader) (bool, error) {
 				}
 				sz := uint64(0)
 				for {
-					b := byte(0)
-					if err := binary.Read(br, binary.LittleEndian, &b); err != nil {
+					b, err := br.ReadByte()
+					if err != nil {
 						undo()
 						return false, err
 					}

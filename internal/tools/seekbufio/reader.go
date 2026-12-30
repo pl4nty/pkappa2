@@ -33,6 +33,15 @@ func (r *SeekableBufferReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
+func (r *SeekableBufferReader) ReadByte() (byte, error) {
+	b, err := r.b.ReadByte()
+	if err != nil {
+		return 0, err
+	}
+	r.pos++
+	return b, nil
+}
+
 func (r *SeekableBufferReader) Seek(offset int64, whence int) (int64, error) {
 	switch whence {
 	case io.SeekStart:

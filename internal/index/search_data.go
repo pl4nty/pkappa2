@@ -2,7 +2,6 @@ package index
 
 import (
 	"bytes"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -453,7 +452,7 @@ func (dcc *dataConditionsContainer) finalize(r *Reader, queryPartIndex int, prev
 				} else {
 					buffers[dir] = buffers[dir][:l]
 				}
-				if err := binary.Read(br, binary.LittleEndian, buffers[dir]); err != nil {
+				if _, err := io.ReadFull(br, buffers[dir]); err != nil {
 					return nil, [2][]byte{}, err
 				}
 			}
@@ -466,8 +465,8 @@ func (dcc *dataConditionsContainer) finalize(r *Reader, queryPartIndex int, prev
 				}
 				sz := uint64(0)
 				for {
-					b := byte(0)
-					if err := binary.Read(br, binary.LittleEndian, &b); err != nil {
+					b, err := br.ReadByte()
+					if err != nil {
 						return nil, [2][]byte{}, err
 					}
 					sz <<= 7

@@ -69,6 +69,9 @@ const (
 	DirectionServerToClient Direction = 1
 
 	ChunkSplitThreshold = 50 * time.Millisecond
+
+	// size of the buffer used when reading many objects of a section
+	readBufferSize = 64 * 1024
 )
 
 func (dir Direction) Reverse() Direction {
@@ -88,6 +91,14 @@ func (r *Reader) calculateOffset(section section, objectSize, index int) int64 {
 }
 
 func (r *Reader) readAt(offset int64, d interface{}) error {
+	if b, ok := d.([]byte); ok {
+		// plain bytes don't have to be decoded, skip the slow binary.Read
+		_, err := r.file.ReadAt(b, offset)
+		if err != nil {
+			debug.PrintStack()
+		}
+		return err
+	}
 	s := io.NewSectionReader(r.file, offset, r.size-offset)
 	err := binary.Read(s, binary.LittleEndian, d)
 	if err != nil {
@@ -102,14 +113,23 @@ func init() {
 	isLittleEndian = binary.NativeEndian.Uint16([]byte("AB")) == binary.LittleEndian.Uint16([]byte("AB"))
 }
 
+// readObject reads a single fixed size object from a (buffered) reader.
+func readObject[T stream | packet](r io.Reader, obj *T) error {
+	if isLittleEndian {
+		_, err := io.ReadFull(r, unsafe.Slice((*byte)(unsafe.Pointer(obj)), unsafe.Sizeof(*obj)))
+		return err
+	}
+	return binary.Read(r, binary.LittleEndian, obj)
+}
+
 func (r *Reader) streamByIndex(index uint32) (*stream, error) {
 	obj := stream{}
 	var err error
 	var d interface{}
 	if isLittleEndian {
-		d = (*[unsafe.Sizeof(obj)]byte)(unsafe.Pointer(&obj))
+		d = (*[unsafe.Sizeof(obj)]byte)(unsafe.Pointer(&obj))[:]
 	} else {
-		d = obj
+		d = &obj
 	}
 	err = r.readAt(r.calculateOffset(sectionStreams, int(unsafe.Sizeof(obj)), int(index)), d)
 	return &obj, err
@@ -120,18 +140,18 @@ func (r *Reader) packetByIndex(index uint64) (*packet, error) {
 	var err error
 	var d interface{}
 	if isLittleEndian {
-		d = (*[unsafe.Sizeof(obj)]byte)(unsafe.Pointer(&obj))
+		d = (*[unsafe.Sizeof(obj)]byte)(unsafe.Pointer(&obj))[:]
 	} else {
-		d = obj
+		d = &obj
 	}
 	err = r.readAt(r.calculateOffset(sectionPackets, int(unsafe.Sizeof(obj)), int(index)), d)
 	return &obj, err
 }
 
 func (r *Reader) readLookup(lookup section, index int) (uint32, error) {
-	streamIndex := uint32(0)
-	err := r.readAt(r.calculateOffset(lookup, 4, index), &streamIndex)
-	return streamIndex, err
+	b := [4]byte{}
+	err := r.readAt(r.calculateOffset(lookup, len(b), index), b[:])
+	return binary.LittleEndian.Uint32(b[:]), err
 }
 
 func (r *Reader) readObjects(section section, d interface{}) error {
@@ -247,12 +267,12 @@ func NewReader(filename string) (*Reader, error) {
 		}
 
 		//read all stream id's
-		// TODO: optimize
 		r.packetID.min = math.MaxUint64
 		r.packetID.max = 0
+		streams := bufio.NewReaderSize(r.sectionReader(sectionStreams), readBufferSize)
 		for i, n := 0, r.StreamCount(); i < n; i++ {
-			s, err := r.streamByIndex(uint32(i))
-			if err != nil {
+			s := stream{}
+			if err := readObject(streams, &s); err != nil {
 				return err
 			}
 			if r.packetID.min > s.StreamID {
@@ -484,7 +504,7 @@ func (s *Stream) Data() ([]Data, error) {
 	prevTs := time.Time{}
 	prevDir := uint8(0)
 	for {
-		if err := binary.Read(br, binary.LittleEndian, &p); err != nil {
+		if err := readObject(br, &p); err != nil {
 			return nil, err
 		}
 		if expectWraps != 0 {
@@ -522,10 +542,10 @@ func (s *Stream) Data() ([]Data, error) {
 	content := [2][]byte{}
 	content[DirectionClientToServer] = make([]byte, s.ClientBytes)
 	content[DirectionServerToClient] = make([]byte, s.ServerBytes)
-	if err := binary.Read(br, binary.LittleEndian, content[DirectionClientToServer]); err != nil {
+	if _, err := io.ReadFull(br, content[DirectionClientToServer]); err != nil {
 		return nil, err
 	}
-	if err := binary.Read(br, binary.LittleEndian, content[DirectionServerToClient]); err != nil {
+	if _, err := io.ReadFull(br, content[DirectionServerToClient]); err != nil {
 		return nil, err
 	}
 
