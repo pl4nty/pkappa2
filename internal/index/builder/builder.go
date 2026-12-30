@@ -4,6 +4,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -452,8 +453,16 @@ outer:
 
 	indexBuilders := []*index.Writer{}
 	if err := func() error {
+		fromNewPcap := func(ci gopacket.CaptureInfo) bool {
+			return slices.Contains(newPcapInfos, pcapmetadata.FromPacketMetadata(&ci).PcapInfo)
+		}
 		// dump collected streams to new indexes
 		for _, s := range streamFactory.Streams {
+			// most streams are usually only here because their packets had to be
+			// reprocessed, skip them before doing expensive lookups in all indexes
+			if !slices.ContainsFunc(s.Packets, fromNewPcap) {
+				continue
+			}
 			id := nextStreamID
 			streamCategory := &addedStreams
 			touchedByNewPcaps := false
@@ -487,9 +496,6 @@ outer:
 					streamCategory = &resetStreams
 					break
 				}
-			}
-			if !touchedByNewPcaps {
-				continue
 			}
 			if id == nextStreamID {
 				nextStreamID++
