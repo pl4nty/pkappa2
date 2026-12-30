@@ -1,187 +1,129 @@
 <!-- eslint-disable vue/no-v-html -->
 <template>
   <div v-if="viewmode === 'cards'">
-    <template v-for="(chunk, index) in data" :key="index">
-      <v-row
-        static
-        :class="[title_classes, 'text-caption', 'align-center']"
-        no-gutters
+    <!--
+      Streams can have more than 100k chunks, so avoid components in here. Every
+      component costs multiple times more than the plain elements it renders.
+    -->
+    <div
+      v-for="(chunk, index) in renderedChunks"
+      :key="index"
+      v-memo="[presentations[index], titleClass, highlightMatches, urlDecode]"
+    >
+      <div
+        :class="[
+          titleClass,
+          'v-row v-row--no-gutters text-caption align-center',
+        ]"
       >
-        <v-col class="v-col-1 ml-4">
-          <v-icon v-if="chunk.Direction === 0" color="red"
-            >mdi-arrow-right-thin-circle-outline</v-icon
-          >
-          <v-icon v-else color="green"
-            >mdi-arrow-left-thin-circle-outline</v-icon
-          >
-          <span>
-            {{ chunk.Direction === 0 ? "Client" : "Server" }}
-          </span>
-        </v-col>
-        <v-col v-if="chunk.Time !== undefined" class="v-col-1">
-          <v-tooltip location="bottom">
-            <template #activator="{ props: tprops }">
-              <v-chip v-bind="tprops" size="small" variant="text"
-                >+{{
-                  formatDateDifference(chunk.Time, data[index - 1]?.Time)
-                }}</v-chip
-              >
-            </template>
-            <span>{{ formatDate(chunk.Time) }}</span>
-          </v-tooltip>
-        </v-col>
-        <v-col class="v-col-1">
+        <div class="v-col v-col-1 ml-4">
+          <i
+            v-if="chunk.Direction === 0"
+            class="mdi mdi-arrow-right-thin-circle-outline chunk-direction text-red"
+            aria-hidden="true"
+          ></i>
+          <i
+            v-else
+            class="mdi mdi-arrow-left-thin-circle-outline chunk-direction text-green"
+            aria-hidden="true"
+          ></i>
+          {{ chunk.Direction === 0 ? "Client" : "Server" }}
+        </div>
+        <div
+          v-if="chunk.Time !== undefined"
+          class="v-col v-col-1"
+          :title="formatDate(chunk.Time)"
+        >
+          +{{ formatDateDifference(chunk.Time, data[index - 1]?.Time) }}
+        </div>
+        <div class="v-col v-col-1">
           {{ formatChunkSize(chunk) }}
-        </v-col>
-        <v-col>
-          <v-btn-toggle
-            v-model="chunk.Presentation"
-            mandatory
-            density="compact"
-            variant="text"
-            color="primary"
-            class="smol-group"
-            @click.stop
-          >
-            <v-tooltip location="bottom">
-              <template #activator="{ props: pprops }">
-                <v-btn value="ascii" v-bind="pprops" size="x-small">
-                  <v-icon>mdi-text-long</v-icon>
-                </v-btn>
-              </template>
-              <span>ASCII</span>
-            </v-tooltip>
-            <v-tooltip location="bottom">
-              <template #activator="{ props: pprops }">
-                <v-btn value="utf-8" v-bind="pprops" size="x-small">
-                  <v-icon>mdi-format-font</v-icon>
-                </v-btn>
-              </template>
-              <span>UTF-8</span>
-            </v-tooltip>
-            <v-tooltip location="bottom">
-              <template #activator="{ props: pprops }">
-                <v-btn value="hexdump" v-bind="pprops" size="x-small">
-                  <v-icon>mdi-format-columns</v-icon>
-                </v-btn>
-              </template>
-              <span>HEXDUMP</span>
-            </v-tooltip>
-            <v-tooltip location="bottom">
-              <template #activator="{ props: pprops }">
-                <v-btn value="raw" v-bind="pprops" size="x-small">
-                  <v-icon>mdi-hexadecimal</v-icon>
-                </v-btn>
-              </template>
-              <span>RAW</span>
-            </v-tooltip>
-            <v-tooltip
-              v-if="supportsIframeVisualization(chunk)"
-              location="bottom"
-            >
-              <template #activator="{ props: pprops }">
-                <v-btn value="web" v-bind="pprops" size="x-small">
-                  <v-icon>mdi-web</v-icon>
-                </v-btn>
-              </template>
-              <span>WEB</span>
-            </v-tooltip>
-          </v-btn-toggle>
-        </v-col>
-        <v-col class="v-col-2">
-          <v-tooltip location="bottom">
-            <template #activator="{ props: pprops }">
-              <v-btn
-                v-bind="pprops"
-                size="x-small"
-                variant="text"
-                icon="mdi-chef-hat"
-                @click="openInCyberChef(chunk)"
-                @click.stop
-              >
-              </v-btn>
-            </template>
-            <span>Open in CyberChef</span>
-          </v-tooltip>
-          <v-tooltip location="bottom">
-            <template #activator="{ props: pprops }">
-              <v-btn
-                v-bind="pprops"
-                size="x-small"
-                variant="text"
-                @click="downloadChunk(index, chunk)"
-                @click.stop
-              >
-                <v-icon>mdi-download</v-icon>
-              </v-btn>
-            </template>
-            <span>Download</span>
-          </v-tooltip>
-          <v-tooltip location="bottom">
-            <template #activator="{ props: pprops }">
-              <v-btn
-                v-bind="pprops"
-                size="x-small"
-                variant="text"
-                icon="mdi-content-copy"
-                @click="copyToClipboard(chunk)"
-                @click.stop
-              >
-              </v-btn>
-            </template>
-            <span>Copy Content</span>
-          </v-tooltip>
-        </v-col>
-      </v-row>
-      <v-row no-gutters class="break-all ma-4 mt-2">
-        <v-col cols="12">
-          <span
-            v-if="chunk.Presentation === 'ascii'"
-            class="chunk"
-            :data-chunk-idx="index"
-            :class="[classes(chunk)]"
-            v-html="inlineAscii(chunk)"
-          >
-          </span>
-          <span
-            v-else-if="chunk.Presentation === 'utf-8'"
-            class="chunk"
-            :data-chunk-idx="index"
-            :class="[classes(chunk)]"
-            v-html="inlineUnicode(chunk)"
-          >
-          </span>
-          <pre
-            v-else-if="chunk.Presentation === 'hexdump'"
-            :class="[classes(chunk), 'hexdump']"
-            >{{ hexdump(chunk.Content) }}</pre>
-
-          <span
-            v-else-if="chunk.Presentation === 'raw'"
-            :class="[classes(chunk)]"
-            >{{ inlineHex(chunk.Content) }}<br
-          /></span>
-          <template v-else-if="chunk.Presentation === 'web'">
-            <div
-              v-if="supportsIframeVisualization(chunk)"
-              class="iframe-content"
-            >
-              <iframe
-                :src="`data:${chunk.ContentType};base64,${chunk.Content}`"
-                width="100%"
-                height="100%"
-                sandbox=""
-                csp="default-src 'none'"
-              ></iframe>
-            </div>
-            <span v-else>
-              <span class="text-caption">Unsupported content type: </span>
-              <span class="text-body-2">{{ chunk.ContentType }}</span>
-            </span>
+        </div>
+        <div class="v-col">
+          <template v-for="p in chunkPresentations" :key="p.value">
+            <button
+              v-if="p.value !== 'web' || supportsIframeVisualization(chunk)"
+              type="button"
+              :class="[
+                'mdi chunk-button',
+                p.icon,
+                { 'chunk-button--active': presentations[index] === p.value },
+              ]"
+              :title="p.title"
+              :aria-label="p.title"
+              :aria-pressed="presentations[index] === p.value"
+              @click="presentations[index] = p.value"
+            ></button>
           </template>
-        </v-col>
-      </v-row>
-    </template>
+        </div>
+        <div class="v-col v-col-2">
+          <button
+            type="button"
+            class="mdi mdi-chef-hat chunk-button"
+            title="Open in CyberChef"
+            aria-label="Open in CyberChef"
+            @click="openInCyberChef(chunk)"
+          ></button>
+          <button
+            type="button"
+            class="mdi mdi-download chunk-button"
+            title="Download"
+            aria-label="Download"
+            @click="downloadChunk(index, chunk)"
+          ></button>
+          <button
+            type="button"
+            class="mdi mdi-content-copy chunk-button"
+            title="Copy Content"
+            aria-label="Copy Content"
+            @click="copyToClipboard(chunk, presentations[index])"
+          ></button>
+        </div>
+      </div>
+      <div class="break-all ma-4 mt-2">
+        <span
+          v-if="presentations[index] === 'ascii'"
+          class="chunk"
+          :data-chunk-idx="index"
+          :class="[classes(chunk)]"
+          v-html="inlineAscii(chunk)"
+        >
+        </span>
+        <span
+          v-else-if="presentations[index] === 'utf-8'"
+          class="chunk"
+          :data-chunk-idx="index"
+          :class="[classes(chunk)]"
+          v-html="inlineUnicode(chunk)"
+        >
+        </span>
+        <pre
+          v-else-if="presentations[index] === 'hexdump'"
+          :class="[classes(chunk), 'hexdump']"
+          >{{ hexdump(chunk.Content) }}</pre>
+
+        <span
+          v-else-if="presentations[index] === 'raw'"
+          :class="[classes(chunk)]"
+          >{{ inlineHex(chunk.Content) }}<br
+        /></span>
+        <template v-else-if="presentations[index] === 'web'">
+          <div v-if="supportsIframeVisualization(chunk)" class="iframe-content">
+            <iframe
+              :src="`data:${chunk.ContentType};base64,${chunk.Content}`"
+              width="100%"
+              height="100%"
+              sandbox=""
+              csp="default-src 'none'"
+            ></iframe>
+          </div>
+          <span v-else>
+            <span class="text-caption">Unsupported content type: </span>
+            <span class="text-body-2">{{ chunk.ContentType }}</span>
+          </span>
+        </template>
+      </div>
+    </div>
   </div>
   <div v-else>
     <v-card>
@@ -230,7 +172,15 @@
 
 <script lang="ts" setup>
 import { Data, DataRegexes } from "@/apiClient";
-import { PropType, computed, ref, watch } from "vue";
+import {
+  PropType,
+  computed,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  toRaw,
+  watch,
+} from "vue";
 import { formatDate } from "@/filters";
 import {
   escapeRegex,
@@ -291,38 +241,45 @@ const formatChunkSize = (chunk: Data) => {
   });
 };
 
-type VisualChunk = Data & {
-  Presentation: string;
-};
+const chunkPresentations = [
+  { value: "ascii", title: "ASCII", icon: "mdi-text-long" },
+  { value: "utf-8", title: "UTF-8", icon: "mdi-format-font" },
+  { value: "hexdump", title: "HEXDUMP", icon: "mdi-format-columns" },
+  { value: "raw", title: "RAW", icon: "mdi-hexadecimal" },
+  { value: "web", title: "WEB", icon: "mdi-web" },
+];
 
-const data = ref(
-  props.data.map((chunk) => {
-    const visualChunk: VisualChunk = {
-      ...chunk,
-      Presentation: props.presentation,
-    };
-    return visualChunk;
-  }),
-);
+// the chunks are never modified, avoid the overhead of making them reactive
+const data = toRaw(props.data).map((chunk) => toRaw(chunk));
+const presentations = ref<string[]>([]);
 
-const getBgThemeColor = () => {
-  const colorScheme = getColorScheme();
-  return {
-    "bg-grey-lighten-3": colorScheme === "light",
-    "bg-grey-darken-3": colorScheme === "dark",
-  };
+// Add the chunks in batches to show the beginning of long streams immediately
+// and to keep the page usable while the remaining chunks are added.
+const CHUNKS_PER_BATCH = 500;
+const renderedCount = ref(CHUNKS_PER_BATCH);
+const renderedChunks = computed(() => data.slice(0, renderedCount.value));
+let renderTimer: number | undefined;
+const renderNextBatch = () => {
+  if (props.viewmode !== "cards" || renderedCount.value >= data.length) return;
+  renderedCount.value += CHUNKS_PER_BATCH;
+  renderTimer = window.setTimeout(renderNextBatch);
 };
-const title_classes = ref(getBgThemeColor());
+onMounted(() => {
+  renderTimer = window.setTimeout(renderNextBatch);
+});
+onBeforeUnmount(() => window.clearTimeout(renderTimer));
+
+const getBgThemeColor = () =>
+  getColorScheme() === "dark" ? "bg-grey-darken-3" : "bg-grey-lighten-3";
+const titleClass = ref(getBgThemeColor());
 onColorSchemeChange(() => {
-  title_classes.value = getBgThemeColor();
+  titleClass.value = getBgThemeColor();
 });
 
 watch(
   () => props.presentation,
   (newPresentation) => {
-    for (const chunk of data.value) {
-      chunk.Presentation = newPresentation;
-    }
+    presentations.value = data.map(() => newPresentation);
   },
   { immediate: true },
 );
@@ -521,9 +478,9 @@ const downloadChunk = (index: number, chunk: Data) => {
   URL.revokeObjectURL(url);
 };
 
-const copyToClipboard = (chunk: VisualChunk) => {
+const copyToClipboard = (chunk: Data, presentation: string) => {
   let content;
-  switch (chunk.Presentation) {
+  switch (presentation) {
     case "ascii":
       content = tryURLDecodeIfEnabled(atob(chunk.Content), props.urlDecode);
       break;
@@ -539,7 +496,7 @@ const copyToClipboard = (chunk: VisualChunk) => {
     default:
       EventBus.emit(
         "showError",
-        `Unknown presentation format: ${chunk.Presentation}`,
+        `Unknown presentation format: ${presentation}`,
       );
       return;
   }
@@ -602,8 +559,27 @@ function openInCyberChef(chunk: Data) {
   overflow-wrap: break-word;
 }
 
-.smol-group {
-  height: 24px !important;
+.chunk-direction {
+  font-size: 1.5em;
+  vertical-align: middle;
+}
+
+.chunk-button {
+  width: 24px;
+  height: 24px;
+  margin-right: 4px;
+  border-radius: 4px;
+  font-size: 14px;
+  vertical-align: middle;
+
+  &:hover,
+  &:focus-visible {
+    background-color: rgba(var(--v-theme-on-surface), 0.12);
+  }
+}
+.chunk-button--active {
+  color: rgb(var(--v-theme-primary));
+  background-color: rgba(var(--v-theme-primary), 0.12);
 }
 
 .iframe-content {
