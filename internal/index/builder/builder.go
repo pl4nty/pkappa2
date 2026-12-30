@@ -187,6 +187,19 @@ outer:
 	}
 	udpAssembler := udpreassembly.NewAssembler(streamFactory)
 
+	// Flushing walks over all connections of an assembler, so only do it when
+	// the timeout moved since the last flush and not for every packet.
+	defragmenterFlushed := time.Time{}
+	tcpFlushed := [len(tcpAssembler)]time.Time{}
+	udpFlushed := time.Time{}
+	needsFlush := func(lastFlush *time.Time, timeout time.Time) bool {
+		if lastFlush.Equal(timeout) {
+			return false
+		}
+		*lastFlush = timeout
+		return true
+	}
+
 	nPacketsAfterSnapshot := uint64(0)
 	previousPacketTimestamp := time.Time{}
 	newSnapshots := []*snapshot{}
@@ -290,7 +303,8 @@ outer:
 				break
 			}
 			// create new snapshots for packets after snapshot referenced ones
-			tsTimeouted := ts.Add(streams.InactivityTimeout)
+			// use a granularity of one second to limit the number of flushes
+			tsTimeouted := ts.Add(streams.InactivityTimeout).Truncate(time.Second)
 			if nPacketsAfterSnapshot >= 100_000 && !ts.Equal(previousPacketTimestamp) {
 				udpAssembler.FlushCloseOlderThan(tsTimeouted)
 				for _, a := range tcpAssembler {
@@ -361,7 +375,9 @@ outer:
 				}
 				switch network.LayerType() {
 				case layers.LayerTypeIPv4:
-					ip4defragmenter.DiscardOlderThan(tsTimeouted)
+					if needsFlush(&defragmenterFlushed, tsTimeouted) {
+						ip4defragmenter.DiscardOlderThan(tsTimeouted)
+					}
 					defragmented, err := ip4defragmenter.DefragIPv4WithTimestamp(network.(*layers.IPv4), ts)
 					if err != nil {
 						pmd := pcapmetadata.FromPacketMetadata(packet.CaptureInfo())
@@ -414,7 +430,9 @@ outer:
 					k := tcp.SrcPort ^ tcp.DstPort
 					k = 0xff & (k ^ (k >> 8))
 					a := tcpAssembler[k]
-					a.FlushCloseOlderThan(tsTimeouted)
+					if needsFlush(&tcpFlushed[k], tsTimeouted) {
+						a.FlushCloseOlderThan(tsTimeouted)
+					}
 					asc := streams.AssemblerContext{
 						CaptureInfo: *packet.CaptureInfo(),
 					}
@@ -424,7 +442,9 @@ outer:
 					asc := streams.AssemblerContext{
 						CaptureInfo: *packet.CaptureInfo(),
 					}
-					udpAssembler.FlushCloseOlderThan(tsTimeouted)
+					if needsFlush(&udpFlushed, tsTimeouted) {
+						udpAssembler.FlushCloseOlderThan(tsTimeouted)
+					}
 					udpAssembler.AssembleWithContext(parsed.NetworkLayer().NetworkFlow(), udp, &asc)
 				default:
 					// TODO: implement sctp support
